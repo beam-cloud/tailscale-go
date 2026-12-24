@@ -430,6 +430,9 @@ func Create(logf logger.Logf, tundev *tstun.Wrapper, e wgengine.Engine, mc *magi
 func (ns *Impl) Close() error {
 	stacksForMetrics.Delete(ns)
 	ns.ctxCancel()
+	// ipstack.Close resets every open connection by writing to linkEP, which
+	// inject no longer drains. Close it first or a full queue blocks forever.
+	ns.linkEP.Close()
 	ns.ipstack.Close()
 	ns.ipstack.Wait()
 	return nil
