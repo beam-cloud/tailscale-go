@@ -15,7 +15,6 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"os"
 	"reflect"
 	"runtime"
 	"slices"
@@ -1684,7 +1683,6 @@ func (c *Conn) receiveIPv6() conn.ReceiveFunc {
 func (c *Conn) mkReceiveFunc(ruc *RebindingUDPConn, healthItem *health.ReceiveFuncStats, directPacketMetric, peerRelayPacketMetric, directBytesMetric, peerRelayBytesMetric *expvar.Int) conn.ReceiveFunc {
 	// epCache caches an epAddr->endpoint for hot flows.
 	var epCache epAddrEndpointCache
-	var order rxOrder
 
 	return func(buffs [][]byte, sizes []int, eps []conn.Endpoint) (_ int, retErr error) {
 		if buildfeatures.HasHealth && healthItem != nil {
@@ -1703,22 +1701,8 @@ func (c *Conn) mkReceiveFunc(ruc *RebindingUDPConn, healthItem *health.ReceiveFu
 		batch := c.getReceiveBatchForBuffs(buffs)
 		defer c.putReceiveBatch(batch)
 		for {
-			if n := order.take(buffs, sizes, eps); n > 0 {
-				return n, nil
-			}
-			wait := order.deadline()
-			if !wait.IsZero() {
-				ruc.SetReadDeadline(wait)
-			}
 			numMsgs, err := ruc.ReadBatch(batch.msgs[:len(buffs)], 0)
-			if !wait.IsZero() {
-				ruc.SetReadDeadline(time.Time{})
-			}
 			if err != nil {
-				if !wait.IsZero() && errors.Is(err, os.ErrDeadlineExceeded) {
-					order.expire(time.Now())
-					continue
-				}
 				if neterror.PacketWasTruncated(err) {
 					continue
 				}
@@ -1756,9 +1740,7 @@ func (c *Conn) mkReceiveFunc(ruc *RebindingUDPConn, healthItem *health.ReceiveFu
 				}
 			}
 			if reportToCaller {
-				if n := order.arrange(buffs, sizes, eps, numMsgs, time.Now()); n > 0 {
-					return n, nil
-				}
+				return numMsgs, nil
 			}
 		}
 	}

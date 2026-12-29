@@ -10,7 +10,6 @@ import (
 	"net/netip"
 	"sync/atomic"
 	"syscall"
-	"time"
 
 	"golang.org/x/net/ipv6"
 	"tailscale.com/net/batching"
@@ -115,11 +114,6 @@ func (c *RebindingUDPConn) WriteWireGuardBatchTo(buffs [][]byte, addr epAddr, of
 		}
 		return err
 	}
-}
-
-// SetReadDeadline sets the deadline of reads from the current socket.
-func (c *RebindingUDPConn) SetReadDeadline(t time.Time) error {
-	return (*c.pconnAtomic.Load()).SetReadDeadline(t)
 }
 
 // ReadBatch is an alias for [batching.Conn.ReadBatch] with fallback to single

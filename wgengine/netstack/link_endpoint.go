@@ -112,6 +112,8 @@ type linkEndpoint struct {
 	mtu        uint32
 
 	q *queue // outbound
+
+	tcpOrder tcpOrder // of inbound packets from peers
 }
 
 func newLinkEndpoint(size int, mtu uint32, linkAddr tcpip.LinkAddress, supportedGRO supportedGRO) *linkEndpoint {
@@ -124,6 +126,7 @@ func newLinkEndpoint(size int, mtu uint32, linkAddr tcpip.LinkAddress, supported
 		mtu:      mtu,
 		linkAddr: linkAddr,
 	}
+	le.tcpOrder.deliver = le.deliverInbound
 	return le
 }
 
@@ -150,6 +153,16 @@ func (ep *linkEndpoint) gro(p *packet.Parsed, g *gro.GRO) *gro.GRO {
 	}
 	g.Enqueue(p)
 	return g
+}
+
+// fromPeer is gro for packets of peers, which may have overtaken one another on
+// the way. See TCPOrder.
+func (ep *linkEndpoint) fromPeer(p *packet.Parsed, g *gro.GRO) *gro.GRO {
+	g, took := ep.tcpOrder.add(p, g)
+	if took {
+		return g
+	}
+	return ep.gro(p, g)
 }
 
 // Close closes l. Further packet injections will return an error, and all
@@ -185,17 +198,22 @@ func (ep *linkEndpoint) NumQueued() int {
 }
 
 func (ep *linkEndpoint) injectInbound(p *packet.Parsed) {
+	if !buildfeatures.HasNetstack || !ep.IsAttached() {
+		return
+	}
+	if pkt := gro.RXChecksumOffload(p); pkt != nil {
+		ep.deliverInbound(pkt)
+	}
+}
+
+// deliverInbound delivers pkt, and takes ownership of it.
+func (ep *linkEndpoint) deliverInbound(pkt *stack.PacketBuffer) {
 	ep.mu.RLock()
 	d := ep.dispatcher
 	ep.mu.RUnlock()
-	if d == nil || !buildfeatures.HasNetstack {
-		return
+	if d != nil {
+		d.DeliverNetworkPacket(pkt.NetworkProtocolNumber, pkt)
 	}
-	pkt := gro.RXChecksumOffload(p)
-	if pkt == nil {
-		return
-	}
-	d.DeliverNetworkPacket(pkt.NetworkProtocolNumber, pkt)
 	pkt.DecRef()
 }
 
